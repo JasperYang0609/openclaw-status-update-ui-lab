@@ -104,6 +104,25 @@
         "minimum": 1,
         "maximum": 1000,
         "description": "Maximum simultaneous long-tool timers retained for one run. Default: 64"
+      },
+      "modelWaitAfterMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 60000,
+        "default": 0,
+        "description": "Independent metadata-only model wait observer. Default 0 (off). Suggested opt-in 20000; nonzero normalized to 5000–60000. Does not change enforcementMode or autoWaitAfterMs."
+      },
+      "modelWaitRoutes": {
+        "type": "array",
+        "maxItems": 128,
+        "uniqueItems": true,
+        "default": [],
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "description": "Exact sessionKey or discord:channel:100000000000000001 allowlist. This initial canary build rejects every other target and all threads. Empty disables."
       }
     }
   },
