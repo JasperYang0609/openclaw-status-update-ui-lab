@@ -54,7 +54,7 @@ function toolText(text, isError = false) {
   };
 }
 
-export async function executeStatusUpdateUi({ api, ctx, params }) {
+export async function executeStatusUpdateUi({ api, ctx, params, deliveryScope, shouldDispatch }) {
   const pluginConfig = api?.pluginConfig ?? {};
   const prefix = normalizeText(pluginConfig.prefix || defaults.DEFAULT_PREFIX) || defaults.DEFAULT_PREFIX;
   const maxLength = Number.isFinite(pluginConfig.maxLength)
@@ -72,7 +72,9 @@ export async function executeStatusUpdateUi({ api, ctx, params }) {
   const guardConfig = resolveGuardConfig(pluginConfig);
   const attemptKey = buildAttemptKey({
     route,
-    sessionIdentity: resolveSessionIdentity(ctx),
+    sessionIdentity: deliveryScope
+      ? JSON.stringify([resolveSessionIdentity(ctx), deliveryScope])
+      : resolveSessionIdentity(ctx),
     message: body,
   });
   const claim = deliveryGuard.acquire(attemptKey, guardConfig);
@@ -104,6 +106,14 @@ export async function executeStatusUpdateUi({ api, ctx, params }) {
   const fallbackText = buildFallbackText({ title, prefix, body });
   const presentation = buildPresentation({ fallbackText });
 
+  const mayDispatch = () => {
+    try { return !shouldDispatch || shouldDispatch() === true; } catch { return false; }
+  };
+  const cancelled = () => {
+    deliveryGuard.release(attemptKey);
+    return toolText("status_update_ui cancelled before dispatch; no message was sent.", true);
+  };
+
   let result = null;
   if (style === "presentation") {
     let rendered = null;
@@ -115,6 +125,7 @@ export async function executeStatusUpdateUi({ api, ctx, params }) {
     }
 
     if (rendered) {
+      if (!mayDispatch()) return cancelled();
       deliveryGuard.mark(attemptKey, "dispatching", guardConfig);
       try {
         result = await dispatchPayload({ adapter, cfg, route, rendered, silent });
@@ -136,6 +147,7 @@ export async function executeStatusUpdateUi({ api, ctx, params }) {
   }
 
   if (!result) {
+    if (!mayDispatch()) return cancelled();
     deliveryGuard.mark(attemptKey, "dispatching", guardConfig);
     try {
       result = await adapter.sendText({
@@ -164,9 +176,10 @@ export async function executeStatusUpdateUi({ api, ctx, params }) {
     );
   }
   deliveryGuard.mark(attemptKey, "confirmed", guardConfig);
-  return toolText(messageId
-    ? `status_update_ui sent (${route.channel}, message ${messageId}).`
-    : `status_update_ui sent (${route.channel}).`);
+  return {
+    ...toolText(`status_update_ui sent (${route.channel}, message ${messageId}).`),
+    details: { deliveryState: "confirmed", messageId },
+  };
 }
 
 export function clearDeliveryGuardForTest() {

@@ -47,6 +47,35 @@ Explore an optional UI/UX layer for prettier one-shot status messages first. Edi
 
 Use UI cards only for in-progress status updates. Final assistant conclusions should remain normal text replies, not UI cards.
 
+
+## Opt-in model-call wait observer (bounded local candidate)
+
+The existing long-tool wait does **not** observe model inference. This separate observer uses native metadata-only `model_call_started` / `model_call_ended` hooks, with a trusted route captured in `before_agent_run`. It never reads prompt, history, model response, raw error, or tool payloads. No generic start card is added.
+
+Both settings are required; defaults are `0` and `[]` (disabled). A proposed operator opt-in for the initial canary is:
+
+```json
+{
+  "enforcementMode": "off",
+  "autoWaitAfterMs": 0,
+  "modelWaitAfterMs": 20000,
+  "modelWaitRoutes": ["agent:main:discord:channel:100000000000000001"]
+}
+```
+
+This is only the plugin-config fragment, **not** a replacement Gateway config. Preserve existing settings. No live config is changed by this repository patch. `enforcementMode` and `autoWaitAfterMs` retain their previous semantics; enabling model waiting does not enable hybrid starts/tool waits or prompt injection.
+
+- `modelWaitAfterMs`: default 0; suggested opt-in 20,000ms. Positive values normalize to 5,000–60,000ms.
+- `modelWaitRoutes`: exact session keys or the exact target `discord:channel:100000000000000001`; no wildcards. The published build pins delivery to **the synthetic placeholder channel above only**; replace that code-owned canary in a separately reviewed deployment before activation. This restricts delivery, excluding all threads, DMs, other channels and providers even if they are mistakenly allowlisted. Route widening requires a separately reviewed source/config change.
+- Requires native embedded provider-call hooks and a managed host with `api.lifecycle.runInBackgroundContext` plus owned cleanup (`onDispose` or runtime lifecycle registration). Unmanaged/older hosts fail closed; the package's existing minimum version does not guarantee this optional capability. Installed source contracts were checked in OpenClaw 2026.10.5. No `llm_input`/`llm_output` fallback is registered.
+- A trusted user-triggered run must have run/session IDs, an exact session route, and `before_agent_run.event.accountId`. Conflicting account/session/route data is rejected. Cron, heartbeat, subagent, job, native inter-session and internal-system inputs cannot initiate a notification.
+- Each trusted user run gets **at most one waiting attempt**, after a model call reaches its own threshold (20,000ms in the canary). Tools, manual/meaningful progress, duplicate admission and native retries never replenish that run quota. The next distinct run has its own quota. The quota is consumed before queueing, even if the queued attempt is subsequently cancelled or fails.
+- All successful model-call and run completion cards are suppressed; the normal final answer is completion. Non-final model timeout/error/abort is retained as metadata only, without claiming the user run failed. Only definitive `agent_end.success === false` can attempt one abnormal follow-up, **and only after that run's wait has a confirmed message identity**. The most recent specific timeout/abort classification takes precedence over generic failure; if absent, use generic failed. Static text reports an observed timeout/abort, not an unproven causal diagnosis or recovery.
+- End hooks and tool/manual status progress cancel timers synchronously. Per-run serialization and a final pre-dispatch ownership check prevent queued/preparing stale waits after progress or run end. Already-dispatched I/O cannot be retracted; an abnormal terminal attempt follows only after the wait's confirmed receipt. Unknown/rejected/suppressed outcomes are never automatically resent or treated as confirmed.
+- Timers are independent of model execution, but share the Gateway JavaScript event loop; process stalls cannot provide hard real-time delivery. No heartbeat, model cancellation, model retry, task scheduler, service or external provider is added.
+- In-memory state is capped at 128 runs × 64 call IDs, with a one-hour TTL and unref'd one-shot timers. Capacity fails closed. Long-lived runs beyond the TTL or 64 calls lose further observer coverage rather than grow unboundedly. Session reset/end, Gateway stop, host cleanup and owned disposal cancel retained timers and queued sends. Process restart loses claims; cross-process exactly-once is not guaranteed. An already-dispatched adapter promise may remain pending; no speculative terminal or retry is sent.
+- This patch is source/tests/docs only. Runtime hook availability, activation, platform receipt/visibility, stop/reset behavior and recovery on the exact deployment remain a separately authorized live canary. Disable the two new settings to remove new behavior; reverting the commit removes the observer. Neither operation retroactively retracts dispatched cards.
+
 ## v0.1 proposed behavior
 
 - Keep one status update = one message.
